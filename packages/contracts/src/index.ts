@@ -334,7 +334,18 @@ export const operations = {
   ),
   'work.release': op('work', true, false, z.object(lease).strict()),
   'work.review': op('work', true, false, z.object({ ...lease, summary: text }).strict()),
-  'work.accept': op('work', true, true, z.object({ id, summary: text }).strict()),
+  'work.accept': op(
+    'work',
+    true,
+    true,
+    z
+      .object({
+        id,
+        summary: text,
+        override: z.boolean().default(false),
+      })
+      .strict(),
+  ),
   'work.cancel': op('work', true, true, z.object({ id, reason: title }).strict()),
   'work.plan.revise': op(
     'work',
@@ -607,12 +618,15 @@ export class SiftError extends Error {
 }
 export function allowed(principal: Principal, operation: Operation): boolean {
   const op = operations[operation];
+  if (principal.role === 'owner') return true;
+  if (operation === 'work.accept') {
+    return principal.permissions.includes('work:accept');
+  }
   return (
-    (!op.operator || principal.role === 'owner') &&
-    (principal.role === 'owner' ||
-      principal.permissions.includes(
-        `${op.module}:${op.write || operation === 'work.lease' ? 'write' : 'read'}`,
-      ))
+    !op.operator &&
+    principal.permissions.includes(
+      `${op.module}:${op.write || operation === 'work.lease' ? 'write' : 'read'}`,
+    )
   );
 }
 export function canonical(value: unknown): string {

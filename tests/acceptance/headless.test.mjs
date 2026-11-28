@@ -3685,6 +3685,136 @@ test('standalone headless acceptance on real PostgreSQL and subprocess clients',
         }
       },
     );
+
+    await t.test(
+      'direct decision-gate acceptance (override: true) and granular work:accept permission',
+      async () => {
+        const f = await fixture('work_accept_gate', ['projects', 'work']);
+        const worker = await agent(f, 'standard_worker', [
+          'foundation:read',
+          'projects:read',
+          'work:read',
+          'work:write',
+        ]);
+        const orchestrator = await agent(f, 'delegated_orchestrator', [
+          'foundation:read',
+          'projects:read',
+          'work:read',
+          'work:write',
+          'work:accept',
+        ]);
+        const gate = await createWork(f.owner, { title: 'W0: Human Decision Gate' });
+        const downstream = await createWork(f.owner, {
+          title: 'W1: Execution',
+          dependencies: [{ id: gate.id, gate: 'done' }],
+        });
+
+        // Pre-block W0 so workers cannot claim it before human decision
+        await invoke(worker.client, 'work.claim', { id: gate.id });
+        await invoke(worker.client, 'work.block', {
+          id: gate.id,
+          reason: 'Awaiting human decisions D1-D6',
+        });
+
+        // Downstream W1 is waiting on W0
+        const beforeGraph = await invoke(orchestrator.client, 'work.graph', {});
+        assert.equal(beforeGraph.nodes.find((n) => n.id === downstream.id)?.claimable, false);
+
+        // Standard worker without work:accept is still refused work.accept
+        await reject(
+          () =>
+            invoke(worker.client, 'work.accept', {
+              id: gate.id,
+              summary: 'Unauthorized accept',
+              override: true,
+            }),
+          'forbidden',
+        );
+
+        // Delegated orchestrator with work:accept cannot bypass other operator ops
+        await reject(
+          () => invoke(orchestrator.client, 'work.requeue', { id: gate.id, reason: 'No perm' }),
+          'forbidden',
+        );
+        await reject(
+          () => invoke(orchestrator.client, 'work.cancel', { id: gate.id, reason: 'No perm' }),
+          'forbidden',
+        );
+
+        // Without override: true, blocked gate rejects with not_in_review
+        await reject(
+          () =>
+            invoke(orchestrator.client, 'work.accept', {
+              id: gate.id,
+              summary: 'Missing override',
+            }),
+          'not_in_review',
+        );
+
+        // Via stdio MCP, delegated orchestrator sees work_accept and can directly accept blocked W0
+        const orchestratorCred = await readCredentials(orchestrator.path);
+        const transport = new StdioClientTransport({
+          command: process.execPath,
+          args: [resolve(artifacts, 'packages/mcp/dist/index.js')],
+          cwd: root,
+          env: { PATH: process.env.PATH, SIFT_CONFIG: orchestrator.path, SIFT_TOOLS: 'work' },
+          stderr: 'pipe',
+        });
+        const mcp = new Client({ name: 'delegated-orchestrator-mcp', version: '1.0.0' });
+        await mcp.connect(transport);
+        try {
+          const { tools } = await mcp.listTools();
+          assert.ok(tools.some((tool) => tool.name === 'work_accept'));
+          const accepted = parseTool(
+            await mcp.callTool({
+              name: 'work_accept',
+              arguments: {
+                id: gate.id,
+                summary: 'D1-D6 approved by operator in chat',
+                override: true,
+                requestKey: 'orchestrator-accept-w0',
+              },
+            }),
+          );
+          assert.equal(accepted.status, 'done');
+          assert.equal(accepted.accepted_by, orchestratorCred.principalId);
+        } finally {
+          await mcp.close();
+        }
+
+        // Verify audit event recorded override + previousStatus and W1 is now unlocked
+        const gateDetail = await invoke(f.owner, 'work.get', { id: gate.id });
+        const acceptEvent = gateDetail.history.findLast((ev) => ev.event === 'work.accept');
+        assert.equal(acceptEvent?.detail?.override, true);
+        assert.equal(acceptEvent?.detail?.previousStatus, 'blocked');
+
+        const afterGraph = await invoke(orchestrator.client, 'work.graph', {});
+        assert.equal(afterGraph.nodes.find((n) => n.id === downstream.id)?.claimable, true);
+
+        // Terminal item rejects override accept
+        await reject(
+          () =>
+            invoke(orchestrator.client, 'work.accept', {
+              id: gate.id,
+              summary: 'Duplicate accept',
+              override: true,
+            }),
+          'terminal',
+        );
+
+        // Actively leased item rejects override accept
+        await invoke(worker.client, 'work.claim', { id: downstream.id });
+        await reject(
+          () =>
+            invoke(orchestrator.client, 'work.accept', {
+              id: downstream.id,
+              summary: 'Cannot override active lease',
+              override: true,
+            }),
+          'active_work',
+        );
+      },
+    );
   } finally {
     for (const f of fixtures) await stop(f);
     const admin = new Pool({ connectionString: adminBase });

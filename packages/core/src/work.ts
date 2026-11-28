@@ -714,6 +714,7 @@ export async function workOperation(
   }
   let artifactId: string | undefined;
   let updateDiff: WorkUpdateDiff | undefined;
+  let acceptDetail: { override: true; previousStatus: string } | undefined;
   if (name === 'work.update' || name === 'work.dependencies.set') {
     const a = operations[name].input.parse(input);
     if (w.status !== 'queued' && w.status !== 'blocked') {
@@ -827,11 +828,23 @@ export async function workOperation(
     );
   } else if (name === 'work.accept') {
     const v = operations[name].input.parse(input);
-    if (w.status !== 'needs_review') fail(409, 'not_in_review', 'Work must be in review');
-    if ((await coverage(c, w)).coverage.state !== 'commands_passed')
-      fail(409, 'evidence_incomplete', 'Required steps must have passing evidence');
+    if (v.override) {
+      if (['done', 'cancelled', 'failed'].includes(w.status))
+        fail(409, 'terminal', 'Terminal work cannot be accepted directly; call work.requeue first');
+      if (['claimed', 'running'].includes(w.status))
+        fail(
+          409,
+          'active_work',
+          'Active work cannot be accepted while leased; release, block, or submit for review first',
+        );
+      acceptDetail = { override: true, previousStatus: w.status };
+    } else {
+      if (w.status !== 'needs_review') fail(409, 'not_in_review', 'Work must be in review');
+      if ((await coverage(c, w)).coverage.state !== 'commands_passed')
+        fail(409, 'evidence_incomplete', 'Required steps must have passing evidence');
+    }
     await c.query(
-      "UPDATE work.items SET status='done',accepted_by=$2,accepted_plan_version=plan_version,summary=$3 WHERE id=$1",
+      "UPDATE work.items SET status='done',accepted_by=$2,accepted_plan_version=plan_version,summary=$3,claim_principal=NULL,claim_digest=NULL,expires_at=NULL WHERE id=$1",
       [w.id, p.id, v.summary],
     );
   } else if (name === 'work.cancel') {
@@ -946,6 +959,7 @@ export async function workOperation(
     ...('reason' in (input as object) ? { reason: (input as { reason: string }).reason } : {}),
     planVersion: updated.plan_version,
     ...(artifactId ? { artifactId } : {}),
+    ...(acceptDetail ? acceptDetail : {}),
     ...(updateDiff
       ? {
           changedFields: updateDiff.changedFields,

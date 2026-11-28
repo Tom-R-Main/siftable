@@ -72,10 +72,11 @@ const RECOVERY_HINTS: Record<string, string> = {
   attempt_conflict:
     'Use a new attemptId and a new requestKey for a new verification attempt on this step.',
   evidence_incomplete:
-    'Record passing work_evidence for every required step in the active plan before accepting.',
+    'Record passing work_evidence for every required step in the active plan before accepting, or pass override: true for an operator-directed decision gate.',
   invalid_transition:
     'Call work_get or work_graph to inspect the current lifecycle state before retrying.',
-  not_in_review: 'Submit the work item with work_review before attempting to accept it.',
+  not_in_review:
+    'Submit the work item with work_review before attempting to accept it, or pass override: true to directly accept a queued or blocked decision gate.',
   active_work: 'Release or block the active lease before revising the verification plan.',
   terminal:
     'Terminal work items cannot be mutated directly; an operator must call work.requeue if another cycle is needed.',

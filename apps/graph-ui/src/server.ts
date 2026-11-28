@@ -100,7 +100,12 @@ const forkBody = z
   })
   .strict();
 
-const acceptBody = z.object({ summary: z.string().trim().min(1).max(100_000) }).strict();
+const acceptBody = z
+  .object({
+    summary: z.string().trim().min(1).max(100_000),
+    override: z.boolean().optional(),
+  })
+  .strict();
 const reasonBody = z.object({ reason: z.string().trim().min(1).max(500) }).strict();
 
 export interface GraphUiOptions {
@@ -433,8 +438,17 @@ export async function startGraphUiServer(options: GraphUiOptions = {}) {
     const body = acceptBody.parse(req.body);
     const key = `ui-accept-${randomUUID()}`;
     const result = await withMode(
-      (c) => c.invoke('work.accept', { id: workId, summary: body.summary }, key),
-      () => demo.accept(workId, body.summary),
+      (c) =>
+        c.invoke(
+          'work.accept',
+          {
+            id: workId,
+            summary: body.summary,
+            ...(body.override ? { override: true } : {}),
+          },
+          key,
+        ),
+      () => demo.accept(workId, body.summary, Boolean(body.override)),
     );
     res.json(result);
   });

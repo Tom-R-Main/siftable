@@ -294,6 +294,33 @@ test('graph-ui server serves HTML, DAG API, harness sessions, deep links, fork, 
     assert.equal(m1.uiState, 'ready');
     assert.deepEqual(m1.waiting, { satisfied: 2, total: 2 });
 
+    // Direct gate acceptance: queued item rejects accept without override, succeeds with override: true
+    const directReject = await fetch(`${runtime.url}/api/work/${m1.id}/accept`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ summary: 'Missing override flag' }),
+    });
+    assert.equal(directReject.status, 400);
+
+    const directAccept = await fetch(`${runtime.url}/api/work/${m1.id}/accept`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ summary: 'Approved directly by operator', override: true }),
+    });
+    assert.equal(directAccept.status, 200);
+    const directAcceptedBody = await directAccept.json();
+    assert.equal(directAcceptedBody.data.status, 'done');
+    assert.equal(directAcceptedBody.data.history.at(-1).detail.override, true);
+    assert.equal(directAcceptedBody.data.history.at(-1).detail.previousStatus, 'queued');
+
+    // Direct gate acceptance still rejects terminal (done) items
+    const terminalReject = await fetch(`${runtime.url}/api/work/${m1.id}/accept`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ summary: 'Already done', override: true }),
+    });
+    assert.equal(terminalReject.status, 400);
+
     // Fork a ready leaf and verify it transitions to waiting 0/2
     const l6 = afterAccept.data.nodes.find((n) => n.title.includes('sidecar.json'));
     const forkRes = await fetch(`${runtime.url}/api/work/${l6.id}/fork`, {

@@ -1323,14 +1323,16 @@ export function renderGraphUiHtml(): string {
     }
 
     // Actions bar
-    const canAccept = d.status === 'needs_review' && d.coverage?.state === 'commands_passed';
+    const canVerifiedAccept = d.status === 'needs_review' && d.coverage?.state === 'commands_passed';
+    const canDirectAccept = !canVerifiedAccept && ['queued', 'blocked', 'needs_review'].includes(d.status);
+    const canAccept = canVerifiedAccept || canDirectAccept;
     const canRequeue = ['blocked', 'failed', 'needs_review', 'cancelled'].includes(d.status);
     const canFork = d.status === 'queued' || d.status === 'blocked';
     const canCancel = !['done', 'cancelled', 'failed'].includes(d.status);
 
     parts.push(\`<div class="action-bar">
       <button class="btn orange" id="drawerCopyPrompt">Copy Antigravity Prompt</button>
-      \${canAccept ? '<button class="btn accept" id="drawerAcceptBtn">✓ Accept</button>' : ''}
+      \${canAccept ? \`<button class="btn accept" id="drawerAcceptBtn">\${canDirectAccept ? '✓ Accept Gate' : '✓ Accept'}</button>\` : ''}
       \${canFork ? '<button class="btn" id="drawerForkToggle">+ Fork branches</button>' : ''}
       \${canRequeue ? '<button class="btn" id="drawerRequeueBtn">↻ Reopen / Requeue</button>' : ''}
       \${canCancel ? '<button class="btn danger" id="drawerCancelBtn">Cancel</button>' : ''}
@@ -1339,15 +1341,16 @@ export function renderGraphUiHtml(): string {
     // Inline action forms (no browser modal dialogs — works cleanly inside sandboxed webviews)
     if (state.activeAction === 'accept' && canAccept) {
       parts.push(\`<div class="card-box" style="border-color:rgba(34,197,94,0.45)">
-        <div class="card-box-head"><span>Accept work item</span></div>
-        <form id="acceptForm">
+        <div class="card-box-head"><span>\${canDirectAccept ? 'Accept decision gate directly' : 'Accept work item'}</span></div>
+        \${canDirectAccept ? '<div class="muted" style="font-size:12px;margin-bottom:8px">Direct acceptance records your decision summary and unlocks dependent items without requiring step evidence (<code>override: true</code>).</div>' : ''}
+        <form id="acceptForm" data-override="\${canDirectAccept ? '1' : '0'}">
           <div class="field">
             <label for="acceptSummary">Acceptance summary</label>
-            <textarea id="acceptSummary" rows="3" required>\${esc(d.summary || 'Accepted after review')}</textarea>
+            <textarea id="acceptSummary" rows="3" required>\${esc(d.summary || (canDirectAccept ? 'Approved directly by operator' : 'Accepted after review'))}</textarea>
           </div>
           <div style="display:flex;justify-content:flex-end;gap:8px">
             <button type="button" class="btn" id="cancelActionBtn">Cancel</button>
-            <button type="submit" class="btn accept" id="confirmAcceptBtn">✓ Confirm Accept</button>
+            <button type="submit" class="btn accept" id="confirmAcceptBtn">\${canDirectAccept ? '✓ Confirm Direct Accept' : '✓ Confirm Accept'}</button>
           </div>
         </form>
       </div>\`);
@@ -1585,10 +1588,11 @@ export function renderGraphUiHtml(): string {
       ev.preventDefault();
       const summary = $('acceptSummary').value.trim();
       if (!summary) return;
+      const override = $('acceptForm').getAttribute('data-override') === '1';
       try {
         await api(\`/api/work/\${encodeURIComponent(d.id)}/accept\`, {
           method: 'POST',
-          body: JSON.stringify({ summary }),
+          body: JSON.stringify(override ? { summary, override: true } : { summary }),
         });
         state.activeAction = null;
         showToast('Work accepted — dependents updated');

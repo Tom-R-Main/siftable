@@ -594,19 +594,29 @@ export class DemoWorkStore {
     return { parent: this.getWork(parent.id), branches: created };
   }
 
-  accept(id: string, summary: string): DemoWorkDetail | null {
+  accept(id: string, summary: string, override = false): DemoWorkDetail | null {
     const item = this.items.get(id);
     if (!item) throw new Error('Work item not found');
-    if (item.status !== 'needs_review') throw new Error('Work must be in review');
-    if (this.coverageOf(item).state !== 'commands_passed')
-      throw new Error('Required steps must have passing evidence');
+    const previousStatus = item.status;
+    if (override) {
+      if (['done', 'cancelled', 'failed'].includes(item.status))
+        throw new Error('Terminal work cannot be accepted directly; call work.requeue first');
+      if (['claimed', 'running'].includes(item.status))
+        throw new Error(
+          'Active work cannot be accepted while leased; release, block, or submit for review first',
+        );
+    } else {
+      if (item.status !== 'needs_review') throw new Error('Work must be in review');
+      if (this.coverageOf(item).state !== 'commands_passed')
+        throw new Error('Required steps must have passing evidence');
+    }
     item.status = 'done';
     item.summary = summary;
     item.revision += 1;
     item.history.push({
       event: 'work.accept',
       actor: 'owner-demo',
-      detail: { summary },
+      detail: { summary, ...(override ? { override: true, previousStatus } : {}) },
       created_at: new Date().toISOString(),
     });
     this.emitUpdate('work.accept');

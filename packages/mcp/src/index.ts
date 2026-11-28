@@ -38,7 +38,13 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     }
     return {
       name: t.name.replaceAll('.', '_'),
-      description: `${t.name}. ${op.write ? 'Writes durable state.' : 'Reads state.'}${op.operator ? ' Operator credential required.' : ''}`,
+      description: `${t.name}. ${op.write ? 'Writes durable state.' : 'Reads state.'}${
+        op.operator
+          ? name === 'work.accept'
+            ? ' Requires owner credential or delegated work:accept permission; pass override: true to directly accept queued or blocked decision gates.'
+            : ' Operator credential required.'
+          : ''
+      }`,
       inputSchema: schema,
       annotations: toolAnnotations(name),
     };

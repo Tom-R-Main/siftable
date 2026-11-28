@@ -56,9 +56,12 @@ For each claimed work item:
      (`passed` | `failed` | `error`), bounded `output`, and `provenance`.
 5. Submit for human review:
    - `work_review` with a concise `summary`.
-   - Do **not** attempt to self-accept work; the human operator accepts via the
-     standalone Graph UI (`http://127.0.0.1:7041`) or the owner CLI
-     (`work.accept`).
+   - Do **not** silently self-accept work autonomously. Only call `work_accept`
+     when your credential holds delegated `work:accept` (or `owner`) permission
+     **and** the human operator explicitly approves in chat (pass `override: true`
+     for `queued` or `blocked` human-decision gates so no synthetic steps are
+     needed); otherwise hand off to the Graph UI (`http://127.0.0.1:7041`) or
+     owner CLI (`work.accept`).
 
 ## 4. Forking a Task into Parallel Branches
 
